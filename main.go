@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"strings"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/hkdf"
@@ -23,6 +25,16 @@ type KDFParams struct {
 	Threads uint8
 	KeyLen  uint32
 	saltLen uint32
+}
+
+type cliCommand struct {
+	name        string
+	description string
+	callback    func(cfg *Config, args []string) error
+}
+
+type Config struct {
+	currentUser StoredUser
 }
 
 type VaultEntry struct {
@@ -51,6 +63,66 @@ type StoredUser struct {
 	Params        KDFParams
 }
 
+var commands = map[string]cliCommand{
+	"login": {
+		name:        "login",
+		description: "Login to password manager",
+		callback:    commandLogin,
+	},
+	"addpassword": {
+		name:        "addpassword",
+		description: "add a password to user's vault",
+		callback:    commandAddPassword,
+	},
+	"getPassword": {
+		name: "getPassword",
+		description: "retrieve password from the vault",
+		callback: commandgetPassword
+	}
+}
+
+
+func (cfg *Config)IsLoggedIn() bool{
+	return cfg.currentUser.Username != ""
+}
+
+
+func commandLogin(cfg *Config, args []string) error{
+
+
+	if len(args) < 1{
+		return fmt.Errorf("Usage: login <username>")
+	}
+	username := args[0]
+
+
+	stored, err := deserializeUser(username)
+	if err != nil{
+		return err
+	}
+
+
+	fmt.Println("Enter your password: ")
+	scanner := bufio.NewScanner(os.Stdin)
+
+
+	if !scanner.Scan(){
+		fmt.Errorf("failed to read password")
+	}
+
+
+	password := scanner.Text()
+
+
+	ok, err := verify
+
+
+
+
+
+
+}
+
 func (v Vault) getPassword(site string) (username, password, notes string) {
 	entry := v.Entries[site]
 
@@ -69,6 +141,26 @@ func (v Vault) addPassword(site, username, password, notes string) (bool, error)
 	return true, nil
 
 }
+
+
+func verifyPassword(stored StoredUser, password string)(bool, error){
+	_, loginKey, err := createEncryptionKey(password, stored.Salt, stored.Params)
+	if err != nil{
+		return False, err
+	}
+
+
+	sum := sha256.Sum256(loginKey)
+	derivedVerifier := sum[:]
+
+	ok := subtle.ConstantTimeCompare(derivedVerifier, stored.LoginVerifier) //keeps amount of time to compare each byte the same so attackers cant learn any info from timing
+	if !ok{
+		return false, nil
+	}
+
+
+	return true, nil
+} 
 
 func serializeVault(v Vault) ([]byte, error) {
 	var buf bytes.Buffer
@@ -242,28 +334,71 @@ func decryptUserDocument(key, ciphertext []byte) ([]byte, error) {
 
 }
 
+func CleanInput(input string) []string {
+	lowercase := strings.ToLower(input)
+	trimmed_lowercase := strings.TrimSpace(lowercase)
+	words := strings.Fields(trimmed_lowercase)
+
+	return words
+}
+
 func main() {
-	fmt.Println("Hello World")
 
-	key := make([]byte, 32) //make random 32 bit key for now
+	scanner := bufio.NewScanner(os.Stdin)
 
-	if _, err := io.ReadFull(rand.Reader, key); err != nil {
-		log.Fatal(err)
+	config := &Config{}
+
+	for true {
+		fmt.Println("PasswordManager >")
+
+		if !scanner.Scan() {
+			break
+		}
+
+		input := scanner.Text()
+
+		inputArr := CleanInput(input)
+
+		if len(inputArr) == 0 {
+			continue
+		}
+
+		cmd, ok := commands[inputArr[0]]
+		if !ok {
+			fmt.Println("unknown command!")
+		}
+
+		args := inputArr[1:]
+		if err := cmd.callback(config, args); err != nil {
+			fmt.Println("Error executing command: ", err)
+		}
+
 	}
 
-	plainText := []byte("testing")
-
-	encrypted, err := encryptUserDocument(key, plainText)
-	if err != nil {
-		log.Fatal(err)
+	if err := scanner.Err(); err != nil {
+		fmt.Println("error reading input:", err)
 	}
-
-	fmt.Printf("Encrypted: %s\n", base64.StdEncoding.EncodeToString(encrypted))
-
-	decrypted, err := decryptUserDocument(key, encrypted)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	fmt.Printf("Decrypted: %s\n", string(decrypted))
+	// fmt.Println("Hello World")
+	//
+	// key := make([]byte, 32) //make random 32 bit key for now
+	//
+	// if _, err := io.ReadFull(rand.Reader, key); err != nil {
+	// 	log.Fatal(err)
+	// }
+	//
+	// plainText := []byte("testing")
+	//
+	// encrypted, err := encryptUserDocument(key, plainText)
+	// if err != nil {
+	// 	log.Fatal(err)
+	// }
+	//
+	// fmt.Printf("Encrypted: %s\n", base64.StdEncoding.EncodeToString(encrypted))
+	//
+	// decrypted, err := decryptUserDocument(key, encrypted)
+	// if err != nil {
+	// 	log.Fatal(err)
+	// }
+	//
+	// fmt.Printf("Decrypted: %s\n", string(decrypted))
 }
